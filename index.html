@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>누구일까? 동시투표</title>
+<style>
+:root{--bg:#fbf7ff;--card:#fff;--ink:#241a33;--sub:#7b6e8f;--pri:#7c4dff;--priInk:#fff;--line:#e6dcf5;--ok:#19a974;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#17121f;--card:#221a30;--ink:#f1eaff;--sub:#a99bc2;--pri:#9d7bff;--priInk:#17121f;--line:#37294d;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;line-height:1.5}
+main{max-width:480px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:20px;margin:0 0 4px}
+.sub{color:var(--sub);font-size:13px;margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
+.q{font-size:20px;font-weight:700;word-break:break-word}
+.tag{display:block;font-size:12px;color:var(--sub);margin-bottom:6px}
+input{width:100%;font:inherit;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink);margin:8px 0}
+button{font:inherit;cursor:pointer;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:12px 14px;border-radius:12px}
+button.pri{background:var(--pri);color:var(--priInk);border-color:var(--pri);font-weight:700;width:100%}
+button:disabled{opacity:.5;cursor:default}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.grid button.sel{background:var(--pri);color:var(--priInk);border-color:var(--pri);font-weight:700}
+.row{display:flex;align-items:center;gap:8px;margin:8px 0;font-size:14px}
+.row .nm{width:72px;flex:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{flex:1;height:22px;background:var(--bg);border-radius:8px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--pri);border-radius:8px;transition:width .5s}
+.win{font-size:18px;font-weight:700;margin:4px 0 10px}
+.who{font-size:13px;color:var(--sub)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{font-size:12px;padding:3px 10px;border-radius:99px;background:var(--bg);border:1px solid var(--line)}
+.chip.done{border-color:var(--ok);color:var(--ok)}
+.note{font-size:12px;color:var(--sub);text-align:center;margin-top:12px}
+</style>
+</head>
+<body>
+<main>
+<h1>🗳️ 누구일까? 동시투표</h1>
+<p class="sub">질문자 1명이 질문 → 다 같이 동시에 투표 → 한 번에 공개!</p>
+<div id="app"></div>
+<p class="note" id="note"></p>
+</main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getDatabase,ref,set,update,onValue,onDisconnect} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+const app0=initializeApp({databaseURL:"https://not-that-crazy-default-rtdb.asia-southeast1.firebasedatabase.app"});
+const db=getDatabase(app0);
+
+const app=document.getElementById("app"), note=document.getElementById("note");
+const pid=Math.random().toString(36).slice(2,10);
+const joinT=Date.now();
+let code="", name="", players={}, state={}, votes={};
+try{name=localStorage.getItem("vg_name")||""}catch(e){}
+
+const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const R=p=>ref(db,"rooms/"+code+(p?"/"+p:""));
+const plist=()=>Object.entries(players).map(([id,p])=>({id,name:p.name,t:p.t})).sort((a,b)=>a.t-b.t||(a.id<b.id?-1:1));
+const nameOf=id=>players[id]?players[id].name:"(나감)";
+
+function startRound(prev){
+  const ps=plist();if(ps.length<2)return;
+  let pool=ps.filter(p=>p.id!==prev);if(!pool.length)pool=ps;
+  const a=pool[Math.floor(Math.random()*pool.length)];
+  set(R("state"),{r:(state.r||0)+1,ph:"ask",a:a.id});
+}
+
+function hostLogic(){
+  const ps=plist();if(!ps.length||ps[0].id!==pid)return;
+  if(state.ph==="ask"&&!players[state.a])startRound(state.a);
+  else if(state.ph==="vote"){
+    const v=votes[state.r]||{};
+    if(ps.every(p=>v[p.id]))update(R("state"),{ph:"result"});
+  }
+}
+
+function render(){
+  if(!code){renderEntry();return}
+  hostLogic();
+  const ps=plist(), isHost=ps.length&&ps[0].id===pid;
+  const ph=state.ph||"lobby", r=state.r||0, v=votes[r]||{};
+  app.textContent="";
+
+  const top=el("div","card");
+  top.appendChild(el("span","tag","방 코드 "+code+" · 접속 "+ps.length+"명 (코드를 친구들한테 알려주기)"));
+  const chips=el("div","chips");
+  ps.forEach(p=>{
+    const done=ph==="vote"&&v[p.id];
+    chips.appendChild(el("span","chip"+(done?" done":""),p.name+(p.id===pid?" (나)":"")+(done?" ✓":"")));
+  });
+  top.appendChild(chips);app.appendChild(top);
+
+  if(ph==="lobby"){
+    const c=el("div","card");c.appendChild(el("div","q","친구들이 다 들어오면 시작!"));
+    if(isHost){
+      const b=el("button","pri","게임 시작");b.disabled=ps.length<2;b.style.marginTop="10px";
+      b.onclick=()=>startRound(null);c.appendChild(b);
+      if(ps.length<2)c.appendChild(el("div","note","최소 2명이 필요해요"));
+    }else c.appendChild(el("div","sub","방장(제일 먼저 들어온 사람)이 시작해요"));
+    app.appendChild(c);return;
+  }
+
+  const mine=state.a===pid;
+  const c2=el("div","card");
+  c2.appendChild(el("span","tag","라운드 "+r+" · 질문자: "+nameOf(state.a)));
+
+  if(ph==="ask"){
+    if(mine){
+      c2.appendChild(el("div","q","내가 질문자! 질문을 써줘"));
+      const inp=el("input");inp.placeholder="예) 제일 먼저 결혼할 것 같은 사람";inp.maxLength=80;
+      const go=el("button","pri","질문 보내기");
+      go.onclick=()=>{const t=inp.value.trim();if(t)update(R("state"),{q:t,ph:"vote"})};
+      c2.appendChild(inp);c2.appendChild(go);
+    }else c2.appendChild(el("div","q",nameOf(state.a)+" 님이 질문 쓰는 중…"));
+    app.appendChild(c2);return;
+  }
+
+  c2.appendChild(el("div","q",state.q||""));app.appendChild(c2);
+
+  if(ph==="vote"){
+    const n=ps.filter(p=>v[p.id]).length;
+    const c3=el("div","card");c3.appendChild(el("span","tag","누구? ("+n+"/"+ps.length+" 투표함)"));
+    const g=el("div","grid");
+    ps.forEach(p=>{
+      const b=el("button",v[pid]===p.id?"sel":"",p.name);
+      b.onclick=()=>set(R("votes/"+r+"/"+pid),p.id);
+      g.appendChild(b);
+    });
+    c3.appendChild(g);
+    if(isHost){const f=el("button","","지금 공개");f.style.marginTop="10px";f.disabled=!n;f.onclick=()=>update(R("state"),{ph:"result"});c3.appendChild(f)}
+    app.appendChild(c3);return;
+  }
+
+  const tally={},who={};
+  ps.forEach(p=>{const t=v[p.id];if(t&&players[t]){tally[t]=(tally[t]||0)+1;(who[t]=who[t]||[]).push(p.name)}});
+  const max=Math.max(0,...ps.map(p=>tally[p.id]||0));
+  const win=ps.filter(p=>max&&(tally[p.id]||0)===max).map(p=>p.name);
+  const c4=el("div","card");
+  c4.appendChild(el("div","win",max?"🎉 "+win.join(", ")+" ("+max+"표)":"투표가 없었어요"));
+  ps.slice().sort((a,b)=>(tally[b.id]||0)-(tally[a.id]||0)).forEach(p=>{
+    const n=tally[p.id]||0,row=el("div","row");
+    row.appendChild(el("span","nm",p.name));
+    const bar=el("div","bar"),i=el("i");i.style.width=(max?n/max*100:0)+"%";bar.appendChild(i);row.appendChild(bar);
+    row.appendChild(el("span","",String(n)));c4.appendChild(row);
+    if(n)c4.appendChild(el("div","who","← "+who[p.id].join(", ")));
+  });
+  app.appendChild(c4);
+  if(isHost){const nx=el("button","pri","다음 라운드");nx.onclick=()=>startRound(state.a);app.appendChild(nx)}
+  else app.appendChild(el("div","note","방장이 다음 라운드를 시작해요"));
+}
+
+function renderEntry(){
+  app.textContent="";
+  const c=el("div","card");c.appendChild(el("div","q","입장하기"));
+  const n=el("input");n.placeholder="닉네임";n.maxLength=12;n.value=name;
+  const k=el("input");k.placeholder="방 코드 (없으면 새로 만들어져요)";k.maxLength=8;
+  k.value=decodeURIComponent(location.hash.slice(1)||"");
+  const b=el("button","pri","들어가기");
+  b.onclick=()=>{
+    const nm=n.value.trim(),cd=k.value.trim().toLowerCase().replace(/[^a-z0-9가-힣]/g,"");
+    if(!nm||!cd)return;
+    name=nm;try{localStorage.setItem("vg_name",nm)}catch(e){}
+    enter(cd);
+  };
+  c.appendChild(n);c.appendChild(k);c.appendChild(b);app.appendChild(c);
+}
+
+function enter(cd){
+  code=cd;location.hash=cd;
+  onValue(ref(db,".info/connected"),s=>{
+    note.textContent=s.val()?"":"재연결 중…";
+    if(s.val()){
+      const me=R("players/"+pid);
+      onDisconnect(me).remove();
+      set(me,{name,t:joinT});
+    }
+  });
+  onValue(R("players"),s=>{players=s.val()||{};render()});
+  onValue(R("state"),s=>{state=s.val()||{};render()});
+  onValue(R("votes"),s=>{votes=s.val()||{};render()});
+  render();
+}
+
+render();
+</script>
+</body>
+</html>
